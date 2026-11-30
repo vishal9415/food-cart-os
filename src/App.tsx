@@ -62,6 +62,7 @@ export default function App(){
  const [inviteEmail,setInviteEmail]=useState("");
  const [inviteRole,setInviteRole]=useState("operator");
  const isAdmin=cartRole==="owner";
+ const hasActiveCustomerOrders=customerOrders.some((order:any)=>!["completed","cancelled"].includes(String(order.status||"").toLowerCase()));
  const configuredCustomerUrl=String((import.meta as any).env.VITE_CUSTOMER_BASE_URL||(import.meta as any).env.VITE_PUBLIC_APP_URL||"").trim();
  const customerBaseUrl=configuredCustomerUrl?(configuredCustomerUrl.endsWith("/")?configuredCustomerUrl.slice(0,-1):configuredCustomerUrl):(Capacitor.isNativePlatform()?"":window.location.origin);
  const customerUrl=cartInfo?.slug&&customerBaseUrl?customerBaseUrl+"/c/"+cartInfo.slug:"";
@@ -202,11 +203,41 @@ export default function App(){
  useEffect(()=>{if(user&&cartId)void loadSalesReport();},[user,cartId,salesPeriod]);
  useEffect(()=>{if(!supabase||!user||cartId)return;supabase.from("cart_members").select("cart_id,role,carts(id,name,slug)").eq("user_id",user.id).limit(1).maybeSingle().then(({data})=>{if(data){setCartId(data.cart_id);setCartRole(data.role);setCartInfo(data.carts);}});},[user,cartId]);
  useEffect(()=>{if(!customerUrl){setQrDataUrl("");return;}QRCode.toDataURL(customerUrl,{width:640,margin:2,errorCorrectionLevel:"H"}).then(setQrDataUrl).catch(()=>setQrDataUrl(""));},[customerUrl]);
- useEffect(()=>{if(!cartId)return;void loadMenu(cartId);const menuTimer=window.setInterval(()=>void loadMenu(cartId),60000);return()=>window.clearInterval(menuTimer);},[cartId]);
+ useEffect(()=>{
+  if(!cartId)return;
+  void loadMenu(cartId);
+  const refreshMenu=()=>{if(document.visibilityState==="visible")void loadMenu(cartId);};
+  const menuTimer=window.setInterval(refreshMenu,180000);
+  document.addEventListener("visibilitychange",refreshMenu);
+  return()=>{window.clearInterval(menuTimer);document.removeEventListener("visibilitychange",refreshMenu);};
+ },[cartId]);
  useEffect(()=>{if(mode!=="customer"||!cartId)return;void loadCustomerOrders();},[cartId,mode]);
- useEffect(()=>{if(mode!=="customer"||!cartId||(customerOrders.length===0&&!lastOrder))return;const customerTimer=window.setInterval(()=>void loadCustomerOrders(),20000);return()=>window.clearInterval(customerTimer);},[cartId,mode,customerOrders.length,lastOrder?.id]);
+ useEffect(()=>{
+  if(mode!=="customer"||!cartId||!hasActiveCustomerOrders)return;
+  let customerTimer:number|undefined;
+  const clearCustomerTimer=()=>{if(customerTimer!==undefined){window.clearTimeout(customerTimer);customerTimer=undefined;}};
+  const scheduleCustomerRefresh=()=>{clearCustomerTimer();if(document.visibilityState==="visible")customerTimer=window.setTimeout(()=>void loadCustomerOrders(),30000);};
+  const handleCustomerVisibility=()=>{if(document.visibilityState==="visible")void loadCustomerOrders();scheduleCustomerRefresh();};
+  scheduleCustomerRefresh();
+  document.addEventListener("visibilitychange",handleCustomerVisibility);
+  return()=>{clearCustomerTimer();document.removeEventListener("visibilitychange",handleCustomerVisibility);};
+ },[cartId,mode,hasActiveCustomerOrders]);
  useEffect(()=>{if(isAdmin)void loadStaff();else setStaff([]);},[user,cartRole,cartId]);
- useEffect(()=>{const client=supabase;if(!user||!client||!cartId||tab!=="Orders")return;seenOrderIds.current.clear();orderBaselineReady.current=false;const channel=client.channel("operator-orders-"+cartId).on("postgres_changes",{event:"INSERT",schema:"public",table:"orders",filter:"cart_id=eq."+cartId},()=>void loadOrders()).on("postgres_changes",{event:"UPDATE",schema:"public",table:"orders",filter:"cart_id=eq."+cartId},()=>void loadOrders()).subscribe();void loadOrders();const timer=window.setInterval(()=>void loadOrders(),20000);return()=>{window.clearInterval(timer);void client.removeChannel(channel);};},[user,cartId,tab,orderSoundEnabled]);
+ useEffect(()=>{
+  const client=supabase;
+  if(!user||!client||!cartId||tab!=="Orders")return;
+  seenOrderIds.current.clear();
+  orderBaselineReady.current=false;
+  const channel=client.channel("operator-orders-"+cartId)
+   .on("postgres_changes",{event:"INSERT",schema:"public",table:"orders",filter:"cart_id=eq."+cartId},()=>void loadOrders())
+   .on("postgres_changes",{event:"UPDATE",schema:"public",table:"orders",filter:"cart_id=eq."+cartId},()=>void loadOrders())
+   .subscribe();
+  void loadOrders();
+  const refreshOrders=()=>{if(document.visibilityState==="visible")void loadOrders();};
+  const timer=window.setInterval(refreshOrders,60000);
+  document.addEventListener("visibilitychange",refreshOrders);
+  return()=>{window.clearInterval(timer);document.removeEventListener("visibilitychange",refreshOrders);void client.removeChannel(channel);};
+ },[user,cartId,tab,orderSoundEnabled]);
  async function login(e:React.FormEvent){e.preventDefault();if(!supabase)return;setBusy(true);const {data,error}=await supabase.auth.signInWithPassword({email,password});if(error){setBusy(false);setNotice(error.message);return;}const {data:membership}=await supabase.from("cart_members").select("cart_id,role,carts(id,name,slug)").eq("user_id",data.user.id).limit(1).maybeSingle();setBusy(false);setUser(data.user);if(membership){setCartId(membership.cart_id);setCartRole(membership.role);setCartInfo(membership.carts);setNotice("Signed in.");}else{setNotice("Signed in. Create your food cart to finish setup.");}}
  async function logout(){await supabase?.auth.signOut();setUser(null);setCartId(null);setCartInfo(null);setCartRole(null);setMode("operator");}
  async function sendPasswordReset(){if(!supabase||!email.trim()){setNotice("Enter your account email first.");return;}setBusy(true);const {error}=await supabase.auth.resetPasswordForEmail(email.trim(),{redirectTo:authRedirectUrl()});setBusy(false);setNotice(error?error.message:"Password reset link sent. Check your email.");}
