@@ -216,7 +216,7 @@ export default function App(){
   if(mode!=="customer"||!cartId||!hasActiveCustomerOrders)return;
   let customerTimer:number|undefined;
   const clearCustomerTimer=()=>{if(customerTimer!==undefined){window.clearTimeout(customerTimer);customerTimer=undefined;}};
-  const scheduleCustomerRefresh=()=>{clearCustomerTimer();if(document.visibilityState==="visible")customerTimer=window.setTimeout(()=>void loadCustomerOrders(),30000);};
+  const scheduleCustomerRefresh=()=>{clearCustomerTimer();if(document.visibilityState==="visible")customerTimer=window.setTimeout(async()=>{await loadCustomerOrders();scheduleCustomerRefresh();},30000);};
   const handleCustomerVisibility=()=>{if(document.visibilityState==="visible")void loadCustomerOrders();scheduleCustomerRefresh();};
   scheduleCustomerRefresh();
   document.addEventListener("visibilitychange",handleCustomerVisibility);
